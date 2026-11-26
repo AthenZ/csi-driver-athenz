@@ -381,6 +381,54 @@ func Test_writeKeypair_roleCerts_renewalFailureCarriesPreviousFilesForward(t *te
 	assert.False(t, updated.NextIssuanceTime.After(time.Now().Add(roleCertRetryInterval)))
 }
 
+func Test_writeKeypair_roleCerts_renewalFailureRejectsMismatchedPreviousPair(t *testing.T) {
+	ca := newTestCA(t)
+	z := newFakeZTS(t, ca)
+	store := readableMemoryFS{storage.NewMemoryFS()}
+	d := newRoleCertDriver(z, store)
+
+	meta := roleCertMeta("vol-id", testRoleA)
+	_, err := store.RegisterMetadata(meta)
+	require.NoError(t, err)
+
+	svcKey1, svcChain1 := ca.serviceCert(t)
+	require.NoError(t, d.writeKeypair(meta, svcKey1, svcChain1, nil))
+
+	// Simulate an in-place write interrupted after the new role key landed.
+	files := dataFiles(t, store, "vol-id")
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(otherKey)
+	require.NoError(t, err)
+	files[testRoleA+".key.pem"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	require.NoError(t, store.WriteFiles(meta, files))
+
+	z.set(func(z *fakeZTS) { z.status = http.StatusInternalServerError })
+
+	svcKey2, svcChain2 := ca.serviceCert(t)
+	err = d.writeKeypair(meta, svcKey2, svcChain2, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), testRoleA)
+}
+
+func Test_writeKeypair_roleCerts_rejectsFileNameCollision(t *testing.T) {
+	ca := newTestCA(t)
+	z := newFakeZTS(t, ca)
+	store := readableMemoryFS{storage.NewMemoryFS()}
+	d := newRoleCertDriver(z, store)
+	d.certFileName = testRoleA + ".cert.pem"
+
+	meta := roleCertMeta("vol-id", testRoleA)
+	_, err := store.RegisterMetadata(meta)
+	require.NoError(t, err)
+
+	svcKey, svcChain := ca.serviceCert(t)
+	err = d.writeKeypair(meta, svcKey, svcChain, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "collides")
+	assert.Empty(t, dataFiles(t, store, "vol-id"))
+}
+
 func Test_generateRequest_rejectsInvalidRoleCerts(t *testing.T) {
 	d := &Driver{trustDomain: "athenz.io"}
 	meta := metadata.Metadata{

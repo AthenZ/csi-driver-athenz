@@ -630,6 +630,9 @@ func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, cha
 			return err
 		}
 		for name, content := range roleFiles {
+			if _, exists := data[name]; exists {
+				return fmt.Errorf("role certificate file %q collides with an existing volume file", name)
+			}
 			data[name] = content
 		}
 		if roleNext != nil && roleNext.Before(nextIssuanceTime) {

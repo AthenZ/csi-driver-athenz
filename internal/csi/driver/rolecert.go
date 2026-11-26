@@ -198,6 +198,10 @@ func (d *Driver) readPreviousRoleCert(volumeID string, ref roleCertRef) ([]byte,
 	if err != nil || len(keyPEM) == 0 {
 		return nil, nil, false
 	}
+	// An interrupted in-place write can leave a new key beside the old cert.
+	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+		return nil, nil, false
+	}
 	return certPEM, keyPEM, true
 }
 
