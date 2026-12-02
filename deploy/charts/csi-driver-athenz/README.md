@@ -532,6 +532,7 @@ replicaCount >= 2, otherwise minAvailable: 1 blocks all voluntary evictions.
 
 -- Minimum number of approver pods that must stay available during  
 voluntary disruptions. Integer or percentage string.
+
 #### **priorityClassName** ~ `string`
 > Default value:
 > ```yaml

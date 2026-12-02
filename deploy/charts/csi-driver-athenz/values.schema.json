@@ -252,11 +252,7 @@
     },
     "helm-values.app.approver.podDisruptionBudget.minAvailable": {
       "default": 1,
-      "description": "-- Minimum number of approver pods that must stay available during\nvoluntary disruptions. Integer or percentage string.",
-      "type": [
-        "number",
-        "string"
-      ]
+      "description": "-- Minimum number of approver pods that must stay available during\nvoluntary disruptions. Integer or percentage string."
     },
     "helm-values.app.approver.readinessProbe": {
       "additionalProperties": false,

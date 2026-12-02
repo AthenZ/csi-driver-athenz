@@ -300,6 +300,7 @@ app:
       enabled: false
       # -- Minimum number of approver pods that must stay available during
       # voluntary disruptions. Integer or percentage string.
+      # +docs:type=number,string
       minAvailable: 1
 
 # -- Optional priority class to be used for the csi-driver pods.
