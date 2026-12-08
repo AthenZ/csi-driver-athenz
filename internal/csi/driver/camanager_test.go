@@ -160,6 +160,7 @@ type fakeCAStore struct {
 	volumeIDs     []string
 	files         map[string]map[string][]byte
 	volumeContext map[string]string
+	targetPath    string
 
 	// writeFilesPayloads records every whole-volume write.
 	writeFilesPayloads []map[string][]byte
@@ -175,7 +176,7 @@ func newFakeCAStore(volumeID string, files map[string][]byte) *fakeCAStore {
 func (f *fakeCAStore) ListVolumes() ([]string, error) { return f.volumeIDs, nil }
 
 func (f *fakeCAStore) ReadMetadata(volumeID string) (metadata.Metadata, error) {
-	return metadata.Metadata{VolumeID: volumeID, VolumeContext: f.volumeContext}, nil
+	return metadata.Metadata{VolumeID: volumeID, VolumeContext: f.volumeContext, TargetPath: f.targetPath}, nil
 }
 
 func (f *fakeCAStore) ReadFile(volumeID, name string) ([]byte, error) {
