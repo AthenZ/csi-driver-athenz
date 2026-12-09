@@ -205,6 +205,7 @@ func (c *camanager) updateRootCAFiles() error {
 				return fmt.Errorf("%q: failed to write new ca data to volume: %w",
 					volumeID, err)
 			}
+			notifyEmptyDir(log, meta)
 
 			log.Info("updated CA file on volume", "volume", volumeID)
 			continue
@@ -252,6 +253,7 @@ func (c *camanager) updateRootCAFiles() error {
 			return fmt.Errorf("%q: failed to write new ca data to volume: %w",
 				volumeID, err)
 		}
+		notifyEmptyDir(log, meta)
 
 		log.Info("updated CA file on volume", "volume", volumeID)
 	}

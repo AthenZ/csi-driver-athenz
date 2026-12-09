@@ -64,6 +64,7 @@ const (
 	attrNSForDomain        = "csi.cert-manager.athenz.io/use-namespace-for-domain"
 	attrRefreshInterval    = "csi.cert-manager.athenz.io/refresh-interval"
 	attrRoleCerts          = "csi.cert-manager.athenz.io/role-certs"
+	attrNotifyEmptyDir     = "csi.cert-manager.athenz.io/notify-emptydir"
 	clusterZone            = "cluster.local"
 	defaultRefreshInterval = 24 * time.Hour
 )
@@ -442,6 +443,9 @@ func (d *Driver) generateRequest(meta metadata.Metadata) (*manager.CertificateRe
 	if _, err := parseRoleCerts(meta.VolumeContext[attrRoleCerts]); err != nil {
 		return nil, err
 	}
+	if _, err := parseNotifyEmptyDir(meta.VolumeContext); err != nil {
+		return nil, err
+	}
 
 	saName := claims.KubernetesIO.ServiceAccount.Name
 	saNamespace := claims.KubernetesIO.Namespace
@@ -645,6 +649,7 @@ func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, cha
 	if err := d.store.WriteFiles(meta, data); err != nil {
 		return fmt.Errorf("writing data: %w", err)
 	}
+	notifyEmptyDir(d.log, meta)
 
 	meta.NextIssuanceTime = &nextIssuanceTime
 	if err := d.store.WriteMetadata(meta.VolumeID, meta); err != nil {
