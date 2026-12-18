@@ -434,7 +434,7 @@
     },
     "helm-values.app.driver.keystore.pkcs12FileName": {
       "default": "service.pkcs12",
-      "description": "-- File name of the PKCS12 keystore written into the pod's volume.\nSet to an empty string to skip PKCS12 generation while still writing the JKS keystore. The keystore uses the legacy PKCS12 encoding to mirror `openssl pkcs12 -export -noiter -nomaciter` so old Java JREs remain compatible.",
+      "description": "-- File name of the PKCS12 keystore written into the pod's volume.\nSet to an empty string to skip PKCS12 generation while still writing the JKS keystore. The keystore uses PBES2 / AES-256-CBC with a SHA-256 MAC, which Java 8u301, 11.0.12 and later read. A pod with older Java sets the `csi.cert-manager.athenz.io/pkcs12-encoding: legacy` volume attribute to get the 3DES / RC2 encoding with a SHA-1 MAC instead.",
       "type": "string"
     },
     "helm-values.app.driver.livenessProbe": {

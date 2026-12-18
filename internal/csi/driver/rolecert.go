@@ -19,9 +19,6 @@ package driver
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -37,6 +34,7 @@ import (
 	"time"
 
 	"github.com/cert-manager/csi-lib/metadata"
+	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
 const (
@@ -100,7 +98,8 @@ type fileReader interface {
 }
 
 // issueRoleCerts carries a role forward from the volume when ZTS refuses it, and fails only if there is nothing to carry.
-func (d *Driver) issueRoleCerts(meta metadata.Metadata, key crypto.PrivateKey, chain []byte, refs []roleCertRef) (map[string][]byte, *time.Time, error) {
+func (d *Driver) issueRoleCerts(meta metadata.Metadata, key crypto.PrivateKey, chain []byte, refs []roleCertRef,
+	roleKeyType keyType, p12Encoder *pkcs12.Encoder) (map[string][]byte, *time.Time, error) {
 	client, principal, clientErr := d.newZTSClient(key, chain)
 	if client != nil {
 		defer client.CloseIdleConnections()
@@ -119,7 +118,7 @@ func (d *Driver) issueRoleCerts(meta metadata.Metadata, key crypto.PrivateKey, c
 		err := clientErr
 		if err == nil {
 			var rc *roleCert
-			if rc, err = d.fetchRoleCert(client, principal, ref); err == nil {
+			if rc, err = d.fetchRoleCert(client, principal, ref, roleKeyType); err == nil {
 				certPEM, keyPEM = rc.cert, rc.key
 				earlier(rc.renewAt)
 			}
@@ -137,7 +136,7 @@ func (d *Driver) issueRoleCerts(meta metadata.Metadata, key crypto.PrivateKey, c
 
 		files[ref.certFileName()] = certPEM
 		files[ref.keyFileName()] = keyPEM
-		if err := d.addRoleKeystores(files, ref, certPEM, keyPEM); err != nil {
+		if err := d.addRoleKeystores(files, ref, certPEM, keyPEM, p12Encoder); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -146,7 +145,7 @@ func (d *Driver) issueRoleCerts(meta metadata.Metadata, key crypto.PrivateKey, c
 }
 
 // addRoleKeystores writes `<role>.pkcs12` and `<role>.jks` under the same switches as the service keystores.
-func (d *Driver) addRoleKeystores(files map[string][]byte, ref roleCertRef, certPEM, keyPEM []byte) error {
+func (d *Driver) addRoleKeystores(files map[string][]byte, ref roleCertRef, certPEM, keyPEM []byte, p12Encoder *pkcs12.Encoder) error {
 	if !d.keystoreEnabled || (d.keystoreFileName == "" && d.jksFileName == "") {
 		return nil
 	}
@@ -169,7 +168,7 @@ func (d *Driver) addRoleKeystores(files map[string][]byte, ref roleCertRef, cert
 	}
 
 	if d.keystoreFileName != "" {
-		p12, err := encodePKCS12(key, leaf, d.keystorePassword)
+		p12, err := encodePKCS12(p12Encoder, key, leaf, d.keystorePassword)
 		if err != nil {
 			return fmt.Errorf("encoding PKCS12 keystore for role %q: %w", ref.name(), err)
 		}
@@ -268,8 +267,10 @@ type roleCert struct {
 	renewAt   time.Time
 }
 
-func (d *Driver) fetchRoleCert(client *http.Client, principal string, ref roleCertRef) (*roleCert, error) {
-	roleKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// fetchRoleCert asks ZTS for a role certificate on a new key of type t, the
+// volume's key type, as SIA's role keys follow the service key type.
+func (d *Driver) fetchRoleCert(client *http.Client, principal string, ref roleCertRef, t keyType) (*roleCert, error) {
+	roleKey, err := t.generate()
 	if err != nil {
 		return nil, fmt.Errorf("generating role private key: %w", err)
 	}
@@ -330,7 +331,7 @@ func (d *Driver) fetchRoleCert(client *http.Client, principal string, ref roleCe
 	}, nil
 }
 
-func (d *Driver) roleCertCSR(key *ecdsa.PrivateKey, principal string, ref roleCertRef) ([]byte, error) {
+func (d *Driver) roleCertCSR(key crypto.Signer, principal string, ref roleCertRef) ([]byte, error) {
 	subj := pkix.Name{CommonName: ref.name()}
 	if d.certCountryName != "" {
 		subj.Country = []string{d.certCountryName}
@@ -349,9 +350,8 @@ func (d *Driver) roleCertCSR(key *ecdsa.PrivateKey, principal string, ref roleCe
 	}
 
 	csrPEM, err := signRequest(metadata.Metadata{}, key, &x509.CertificateRequest{
-		Subject:            subj,
-		URIs:               []*url.URL{spiffeURI, principalURI},
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		Subject: subj,
+		URIs:    []*url.URL{spiffeURI, principalURI},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("signing role certificate request: %w", err)

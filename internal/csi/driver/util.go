@@ -19,8 +19,6 @@ package driver
 import (
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -41,13 +39,21 @@ const (
 	AthenzDomainAnnotation = "athenz.io/domain"
 )
 
-// generatePrivateKey generates an ECDSA private key, which is the only currently supported type
-func generatePrivateKey(_ metadata.Metadata) (crypto.PrivateKey, error) {
-	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// generatePrivateKey generates the volume's private key, of the type its
+// key-type attribute names: EC P-384 when unset. It checks every key setting
+// first, so a bad pkcs12-encoding fails before a key is generated.
+func generatePrivateKey(meta metadata.Metadata) (crypto.PrivateKey, error) {
+	opts, err := parseKeyOptions(meta.VolumeContext)
+	if err != nil {
+		return nil, err
+	}
+	return opts.keyType.generate()
 }
 
-// signRequest will sign a given X.509 certificate signing request with the given key.
+// signRequest will sign a given X.509 certificate signing request with the
+// given key, choosing the signature algorithm that matches the key.
 func signRequest(_ metadata.Metadata, key crypto.PrivateKey, request *x509.CertificateRequest) ([]byte, error) {
+	request.SignatureAlgorithm = signatureAlgorithm(key)
 	csrDer, err := x509.CreateCertificateRequest(rand.Reader, request, key)
 	if err != nil {
 		return nil, err
