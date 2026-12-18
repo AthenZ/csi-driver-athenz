@@ -65,6 +65,8 @@ const (
 	attrRefreshInterval    = "csi.cert-manager.athenz.io/refresh-interval"
 	attrRoleCerts          = "csi.cert-manager.athenz.io/role-certs"
 	attrNotifyEmptyDir     = "csi.cert-manager.athenz.io/notify-emptydir"
+	attrKeyType            = "csi.cert-manager.athenz.io/key-type"
+	attrPKCS12Encoding     = "csi.cert-manager.athenz.io/pkcs12-encoding"
 	clusterZone            = "cluster.local"
 	defaultRefreshInterval = 24 * time.Hour
 )
@@ -119,7 +121,8 @@ type Options struct {
 
 	// KeystoreFileName is the name of the PKCS12 keystore file written into the
 	// Pod's volume. The keystore contains the private key and leaf certificate,
-	// using the legacy PKCS12 encoding. Has no effect unless KeystoreEnabled
+	// in the encoding the volume's pkcs12-encoding attribute selects (modern
+	// PBES2 / AES-256 by default). Has no effect unless KeystoreEnabled
 	// is true. If empty when KeystoreEnabled is true, no PKCS12 keystore is
 	// written.
 	KeystoreFileName string
@@ -446,6 +449,9 @@ func (d *Driver) generateRequest(meta metadata.Metadata) (*manager.CertificateRe
 	if _, err := parseNotifyEmptyDir(meta.VolumeContext); err != nil {
 		return nil, err
 	}
+	if _, err := parseKeyOptions(meta.VolumeContext); err != nil {
+		return nil, err
+	}
 
 	saName := claims.KubernetesIO.ServiceAccount.Name
 	saNamespace := claims.KubernetesIO.Namespace
@@ -528,11 +534,11 @@ func (d *Driver) generateRequest(meta metadata.Metadata) (*manager.CertificateRe
 	instanceIdUri := fmt.Sprintf("athenz://instanceid/%s/%s", providerName, podId)
 	uris = appendUri(uris, instanceIdUri)
 
+	// signRequest sets the signature algorithm from the key.
 	csr := &x509.CertificateRequest{
-		DNSNames:           hostList,
-		Subject:            subj,
-		URIs:               uris,
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		DNSNames: hostList,
+		Subject:  subj,
+		URIs:     uris,
 	}
 
 	annotations := map[string]string{
@@ -558,9 +564,16 @@ func (d *Driver) generateRequest(meta metadata.Metadata) (*manager.CertificateRe
 // writeKeypair writes the private key and certificate chain to file that will
 // be mounted into the pod.
 func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, chain []byte, _ []byte) error {
+	// Checked here as well: csi-lib can reach this callback without
+	// generatePrivateKey or generateRequest.
+	keyOpts, err := parseKeyOptions(meta.VolumeContext)
+	if err != nil {
+		return err
+	}
+
 	pemBytes, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return fmt.Errorf("failed to marshal ECDSA private key for PEM encoding: %w", err)
+		return fmt.Errorf("failed to marshal private key for PEM encoding: %w", err)
 	}
 
 	keyPEM := pem.EncodeToMemory(
@@ -608,7 +621,7 @@ func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, cha
 		}
 
 		if len(d.keystoreFileName) > 0 {
-			p12, err := encodePKCS12(key, leaf, d.keystorePassword)
+			p12, err := encodePKCS12(keyOpts.p12Encoder, key, leaf, d.keystorePassword)
 			if err != nil {
 				return fmt.Errorf("failed to encode PKCS12 keystore: %w", err)
 			}
@@ -629,7 +642,7 @@ func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, cha
 		return err
 	}
 	if len(roleRefs) > 0 {
-		roleFiles, roleNext, err := d.issueRoleCerts(meta, key, chain, roleRefs)
+		roleFiles, roleNext, err := d.issueRoleCerts(meta, key, chain, roleRefs, keyOpts.keyType, keyOpts.p12Encoder)
 		if err != nil {
 			return err
 		}
@@ -660,11 +673,11 @@ func (d *Driver) writeKeypair(meta metadata.Metadata, key crypto.PrivateKey, cha
 }
 
 // encodePKCS12 builds a PKCS12 keystore containing the private key and leaf
-// certificate, matching the legacy Athenz SIA behaviour produced by
-// `openssl pkcs12 -export -noiter -nomaciter`. CA / intermediate certificates
-// are intentionally omitted to mirror the legacy on-disk format.
-func encodePKCS12(key crypto.PrivateKey, leaf *x509.Certificate, password string) ([]byte, error) {
-	return pkcs12.LegacyRC2.Encode(key, leaf, nil, password)
+// certificate, with the encoder the volume's pkcs12-encoding attribute
+// selects (see parsePKCS12Encoding). CA / intermediate certificates are
+// intentionally omitted to mirror the legacy Athenz SIA on-disk format.
+func encodePKCS12(enc *pkcs12.Encoder, key crypto.PrivateKey, leaf *x509.Certificate, password string) ([]byte, error) {
+	return enc.Encode(key, leaf, nil, password)
 }
 
 // encodeJKS builds a JKS keystore containing the private key and leaf
